@@ -87,7 +87,7 @@ as a string, the batch envelope with `errors`, no CORS header.
 | `unit_scan`, `config_api`, `delete_unit` | the unit list is the deployer's: adding (with its probe of the address), renaming and deleting units, and `GET /api/config`, are gone. `POST /api/units` answers 405, the rest 404. A unit changes by deploying a new bundle |
 | `system_info`, `metrics` | host introspection; a log line and `/api/health` cover a chip |
 | `compression` | the answers are small; gzip is code and RAM |
-| cloud token fetch | TLS is most of a megabyte; the deployer gets V3 credentials with breeze-token, on the user's computer |
+| cloud token fetch | a TLS *client* that checks the cloud's certificates is most of a megabyte; the deployer gets V3 credentials with breeze-token, on the user's computer |
 | `unit_history` | **open**. The RAM figures are in (see Budgets): there is room for a small ring per unit |
 
 ## Shape of the code
@@ -136,6 +136,56 @@ old or new). `ucore` is the store μCore writes; `ucorecfg` is the bundle the
 deployer writes (`config.json` and `env.json`). Files are written in pieces,
 never held whole: on a chip whole copies were the largest allocations.
 
+## Reachable from the internet
+
+Optional, and off unless the deployer is given the board's internet name
+(`env.json`'s `public_host`, e.g. `ac.example.org`, which a DNS record or
+the router's dynamic DNS points at the home's address). Then the firmware is
+built with the `https` feature, and two small things are added, both in the
+chip adapter: the core never knows.
+
+**The HTTPS front, on port 443**: a TLS terminator in front of the core's
+own HTTP, and nothing else; bytes in, bytes out. It is
+[BearSSL](https://www.bearssl.org/) in C (`ports/esp32/bearssl`, the 45 files
+it needs, and `tls/front.c`), because nothing in Rust is as small: BearSSL is
+sans-I/O, as the core is, and allocates nothing. Its configuration is the
+smallest every client still speaks: TLS 1.2; ECDHE-ECDSA on P-256 for both
+the key exchange and the signature; ChaCha20-Poly1305, and AES-128-GCM for
+Windows' own TLS (so PowerShell and breezectl.ps1), which has no ChaCha20 in
+TLS 1.2. No X.509 parsing at all: the deployer makes the key and a
+self-signed certificate for the name, puts them in the bundle (`tls.der`,
+`tls.key`), and the clients pin the key (its SHA-256, which the deployer
+shows). The deployer keeps the key, so the pin outlives rebuilds.
+
+A client must ask for the board's name (SNI) or is refused right after its
+ClientHello, before any key work and before the certificate (which names
+the board) is sent: the internet's address scanners learn nothing and cost
+almost nothing. A board known only by its address serves any name, since
+clients send none for an address.
+
+Each connection holds its engine and an 8 KB record buffer, about 13 KB, and
+at most two are open: the app's event stream and a request beside it. Two
+connections with TLS's full 16 KB records do not fit beside the core's
+worst case on a board without PSRAM (they ran it out of memory in QEMU);
+with 8 KB records they do. So over HTTPS a request is at most 8 KB (on the
+LAN, 16): more than any the clients make. A client is also turned away when
+less than 24 KB would be left for the core.
+
+**Asking the router for the port**: PCP (RFC 6887), or NAT-PMP (RFC 6886)
+from a router that only speaks that (`ucore::portmap`, sans-I/O and tested
+on the host). Port 443 outside, to 443 here, renewed every 10 minutes so a
+router that restarts forwards again soon. If the port is taken on the
+router (forwarded by hand, to this board or another, or the router's own),
+PCP is asked to fail rather than give another port (PREFER_FAILURE), and
+another port offered anyway is given back at once: either way it is said once
+on the console ("if you forwarded it to this board by hand, all is well"),
+μCore keeps serving, and it asks again later. A router that answers
+neither protocol is said so the same way. The deployer can turn the asking off. A
+router whose own address is not on the internet (carrier-grade NAT) is
+noticed from PCP's answer and said so.
+
+IPv4 only, as the rest of μCore.
+
 ## Budgets
 
 Measured in Espressif's QEMU (milestone 3), DESIGN.md's worst case: 8 units,
@@ -147,6 +197,8 @@ for 90 s.
 | μCore's heap, ESP32-S3 without PSRAM | 160 KB | peak 110–117 KB; 60 KB idle after |
 | application flash, with Wi-Fi | 1 MB | 817 KB (S3), with the add-unit code gone |
 | the same without Wi-Fi (QEMU) | | 447 KB (S3) |
+| the HTTPS front and port mapping (`https`) | | +50 KB with Wi-Fi, +49 KB in QEMU (S3, Espressif's GCC); +56 KB on the C6 (clang) |
+| the heap with both event streams over HTTPS | 160 KB | peak 143 KB, in the worst case above |
 
 For scale: ESP-IDF's own Wi-Fi station example, with no application in it,
 is 704 KB and 110 KB of static RAM. Notes on size: the SHA-512 that Ed25519
@@ -188,6 +240,7 @@ image and nearly all of it is Breeze Core's wire contract.
 - `unit_history`: in (a small ring) or out.
 - Keep-warm (holding unit connections open): on, off, or per unit.
 - Defaults for the limits, now that the figures are in.
+- On a board with PSRAM: more HTTPS connections, and TLS's full 16 KB records.
 
 ## Deployment
 

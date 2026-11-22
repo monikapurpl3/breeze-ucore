@@ -10,11 +10,15 @@
 
 extern crate alloc;
 
+#[cfg(feature = "https")]
+mod https;
 mod net;
 #[cfg(feature = "qemu")]
 mod openeth;
 mod sntp;
 mod store;
+#[cfg(feature = "https")]
+mod tls;
 #[cfg(feature = "wifi")]
 mod wifi;
 
@@ -44,6 +48,9 @@ fn main() -> ! {
         ucore::tz::Rule::fixed(0)
     });
 
+    #[cfg(feature = "https")]
+    let https = https::load(&mut bundle, &env, &rng);
+
     #[cfg(feature = "qemu")]
     let dev = openeth::OpenEth::new();
     #[cfg(feature = "qemu")]
@@ -52,6 +59,10 @@ fn main() -> ! {
     let (dev, mac) = wifi::start(peripherals.TIMG0, peripherals.FROM_CPU_INTR0, peripherals.WIFI, &env.wifi_ssid, &env.wifi_password);
 
     let mut chip = net::Chip::new(dev, mac, rng, tz, (store, bundle), env.ntp.clone());
+    #[cfg(feature = "https")]
+    {
+        chip.https = https;
+    }
     let mut core = ucore::Core::new(&mut chip, ucore::Settings::default());
     println!("{} on port {}", ucore::banner(&core), net::API_PORT);
 

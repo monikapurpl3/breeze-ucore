@@ -51,34 +51,41 @@ fn to_std(ip: IpAddress) -> IpAddr {
     }
 }
 
-enum Kind {
+pub(crate) enum Kind {
     Tcp { since: u64 },
+    /// A client of the HTTPS front, through its engine.
+    #[cfg(feature = "https")]
+    Tls(crate::tls::Front),
 }
 
-struct Open {
+pub(crate) struct Open {
     conn: Conn,
-    handle: SocketHandle,
-    kind: Kind,
+    pub(crate) handle: SocketHandle,
+    pub(crate) kind: Kind,
 }
 
 pub struct Chip<D: Device> {
     pub(crate) dev: D,
     pub(crate) iface: Interface,
     pub(crate) sockets: SocketSet<'static>,
-    open: Vec<Open>,
+    pub(crate) open: Vec<Open>,
     listening: Vec<SocketHandle>,
     /// Closed by the core, still sending what they hold, then the FIN.
-    closing: Vec<SocketHandle>,
+    pub(crate) closing: Vec<SocketHandle>,
     next: Conn,
-    port: u16,
+    pub(crate) port: u16,
     dhcp: SocketHandle,
     pub(crate) dns: SocketHandle,
     pub(crate) ip: Option<Ipv4Cidr>,
+    pub(crate) gateway: Option<core::net::Ipv4Addr>,
     pub(crate) clock: crate::sntp::Clock,
     tz: ucore::tz::Rule,
-    rng: esp_hal::rng::Rng,
+    pub(crate) rng: esp_hal::rng::Rng,
     store: crate::store::Log,
     bundle: crate::store::Log,
+    /// The HTTPS front, when the bundle sets one up.
+    #[cfg(feature = "https")]
+    pub https: Option<crate::https::Https>,
 }
 
 impl<D: Device> Chip<D> {
@@ -102,11 +109,14 @@ impl<D: Device> Chip<D> {
             dhcp,
             dns,
             ip: None,
+            gateway: None,
             clock: crate::sntp::Clock::new(ntp),
             tz,
             rng,
             store,
             bundle,
+            #[cfg(feature = "https")]
+            https: None,
         }
     }
 
@@ -138,12 +148,14 @@ impl<D: Device> Chip<D> {
                 }
                 self.sockets.get_mut::<dns::Socket>(self.dns).update_servers(&servers);
                 self.ip = Some(address);
+                self.gateway = router;
                 esp_println::println!("network: {address}, gateway {router:?}");
             }
             Some(dhcpv4::Event::Deconfigured) => {
                 self.iface.update_ip_addrs(|a| a.clear());
                 self.iface.routes_mut().remove_default_ipv4_route();
                 self.ip = None;
+                self.gateway = None;
                 esp_println::println!("network: lost the address");
             }
             None => {}
@@ -171,6 +183,8 @@ impl<D: Device> Chip<D> {
             }
         }
         self.sntp();
+        #[cfg(feature = "https")]
+        self.https_poll();
     }
 
     /// Sleep until a frame arrives or `core_wait` is up, whichever is first.
@@ -204,6 +218,12 @@ impl<D: Device> Chip<D> {
     fn tcp(&mut self, conn: Conn) -> Result<&mut tcp::Socket<'static>, NetError> {
         let h = self.find(conn)?.handle;
         Ok(self.sockets.get_mut::<tcp::Socket>(h))
+    }
+
+    /// The connection and its socket.
+    fn both(&mut self, conn: Conn) -> Result<(&mut Kind, &mut tcp::Socket<'static>), NetError> {
+        let o = self.open.iter_mut().find(|o| o.conn == conn).ok_or_else(|| NetError::new(NetKind::Closed, "connection closed"))?;
+        Ok((&mut o.kind, self.sockets.get_mut::<tcp::Socket>(o.handle)))
     }
 }
 
@@ -239,7 +259,11 @@ impl<D: Device> Platform for Chip<D> {
     }
 
     fn is_connected(&mut self, conn: Conn) -> Result<bool, NetError> {
-        let Kind::Tcp { since } = self.find(conn)?.kind;
+        let since = match self.find(conn)?.kind {
+            Kind::Tcp { since } => since,
+            #[cfg(feature = "https")]
+            Kind::Tls(_) => return Ok(true),
+        };
         let s = self.tcp(conn)?;
         match s.state() {
             tcp::State::Established | tcp::State::CloseWait => {
@@ -253,17 +277,31 @@ impl<D: Device> Platform for Chip<D> {
     }
 
     fn accept(&mut self) -> Option<(Conn, IpAddr)> {
-        let i = self.listening.iter().position(|h| {
+        let ready = self.listening.iter().position(|h| {
             matches!(self.sockets.get::<tcp::Socket>(*h).state(), tcp::State::Established | tcp::State::CloseWait)
-        })?;
-        let h = self.listening.swap_remove(i);
+        });
+        let (h, kind) = match ready {
+            Some(i) => (self.listening.swap_remove(i), Kind::Tcp { since: now_ms() }),
+            #[cfg(feature = "https")]
+            None => {
+                let (h, f) = self.https_accept()?;
+                (h, Kind::Tls(f))
+            }
+            #[cfg(not(feature = "https"))]
+            None => return None,
+        };
         let peer = self.sockets.get::<tcp::Socket>(h).remote_endpoint()?.addr;
-        let conn = self.add(h, Kind::Tcp { since: now_ms() });
+        let conn = self.add(h, kind);
         Some((conn, to_std(peer)))
     }
 
     fn send(&mut self, conn: Conn, data: &[u8]) -> Result<usize, NetError> {
-        let s = self.tcp(conn)?;
+        let (kind, s) = self.both(conn)?;
+        #[cfg(feature = "https")]
+        if let Kind::Tls(f) = kind {
+            return crate::https::send(f, s, data);
+        }
+        let _ = kind;
         if !s.may_send() {
             return Err(NetError::new(NetKind::Reset, "connection reset"));
         }
@@ -275,7 +313,12 @@ impl<D: Device> Platform for Chip<D> {
     }
 
     fn recv(&mut self, conn: Conn, buf: &mut [u8]) -> Result<usize, NetError> {
-        let s = self.tcp(conn)?;
+        let (kind, s) = self.both(conn)?;
+        #[cfg(feature = "https")]
+        if let Kind::Tls(f) = kind {
+            return crate::https::recv(f, s, buf);
+        }
+        let _ = kind;
         if s.can_recv() {
             s.recv_slice(buf).map_err(|_| NetError::new(NetKind::Reset, "connection reset"))
         } else if !s.may_recv() {
@@ -288,6 +331,11 @@ impl<D: Device> Platform for Chip<D> {
     fn close(&mut self, conn: Conn) {
         let Some(i) = self.open.iter().position(|o| o.conn == conn) else { return };
         let o = self.open.swap_remove(i);
+        #[cfg(feature = "https")]
+        if let Kind::Tls(f) = o.kind {
+            self.https_close(o.handle, f);
+            return;
+        }
         self.sockets.get_mut::<tcp::Socket>(o.handle).close();
         self.closing.push(o.handle);
     }

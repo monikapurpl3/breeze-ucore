@@ -28,6 +28,10 @@ qemu = []
 wifi = ["dep:esp-radio", "dep:esp-rtos", "dep:embassy-futures"]
 # Heap and socket figures on the console every 10 s.
 stats = ["esp-alloc/internal-heap-stats"]
+# Reachable from the internet: the HTTPS front (BearSSL, in C, on port 443,
+# for the one name in env.json) and NAT-PMP/PCP, to ask the router for the
+# port. The deployer builds with it only when an internet name is set.
+https = []
 
 [dependencies]
 ucore = { path = "../../crates/ucore" }
@@ -47,6 +51,10 @@ smoltcp = { version = "0.14.0", default-features = false, features = [
   "alloc", "medium-ethernet", "proto-ipv4", "proto-dhcpv4", "proto-dns",
   "socket-tcp", "socket-udp", "socket-dhcpv4", "socket-dns",
 ] }
+
+[build-dependencies]
+# BearSSL and the HTTPS front, with the chip's own C compiler (https only).
+cc = "1"
 
 [profile.release]
 # "s", not "z": on Xtensa "z" came out 25 KB larger.

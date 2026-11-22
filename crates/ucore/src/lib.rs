@@ -18,6 +18,7 @@ pub mod flashlog;
 mod server;
 pub mod http;
 pub mod platform;
+pub mod portmap;
 pub mod programs;
 pub mod proto;
 pub mod store;

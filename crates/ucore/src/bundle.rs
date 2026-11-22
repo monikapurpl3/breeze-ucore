@@ -1,7 +1,8 @@
 //! What the deployer gives a μCore, apart from its firmware: `config.json`
-//! (the API key and the units, Breeze Core's own format) and `env.json`
-//! (μCore's environment: Wi-Fi, zone, time server, name), in a small flash
-//! partition of their own (`ucorecfg`).
+//! (the API key and the units, Breeze Core's own format), `env.json`
+//! (μCore's environment: Wi-Fi, zone, time server, name, internet name) and,
+//! for a board reachable from the internet, its certificate and key, in a
+//! small flash partition of their own (`ucorecfg`).
 //!
 //! μCore only reads it. The deployer writes it whole over USB, so a new unit
 //! or Wi-Fi password needs no new firmware, and the store (paired devices,
@@ -17,6 +18,10 @@ use crate::flashlog::{Flash, FlashLog};
 
 pub const CONFIG: &str = "config.json";
 pub const ENV: &str = "env.json";
+/// The HTTPS front's certificate (DER, ECDSA P-256, made by the deployer and
+/// pinned by the clients) and its key (the raw 32-byte private scalar).
+pub const TLS_CERT: &str = "tls.der";
+pub const TLS_KEY: &str = "tls.key";
 
 /// μCore's environment, which Breeze Core takes from the machine it runs on.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -35,6 +40,17 @@ pub struct Env {
     /// The name the board gives the network.
     #[serde(default = "default_hostname")]
     pub hostname: String,
+    /// The name the board is reached by from the internet (or its address):
+    /// the only one its HTTPS front answers to. Empty: no HTTPS.
+    #[serde(default)]
+    pub public_host: String,
+    /// Ask the router, by PCP or NAT-PMP, to forward the HTTPS port.
+    #[serde(default = "yes")]
+    pub map_port: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 fn default_tz() -> String {
@@ -51,7 +67,15 @@ fn default_hostname() -> String {
 
 impl Default for Env {
     fn default() -> Self {
-        Self { wifi_ssid: String::new(), wifi_password: String::new(), tz: default_tz(), ntp: default_ntp(), hostname: default_hostname() }
+        Self {
+            wifi_ssid: String::new(),
+            wifi_password: String::new(),
+            tz: default_tz(),
+            ntp: default_ntp(),
+            hostname: default_hostname(),
+            public_host: String::new(),
+            map_port: true,
+        }
     }
 }
 
@@ -138,6 +162,7 @@ mod tests {
         assert_eq!(log.read(CONFIG).unwrap().unwrap(), config);
         let e = super::env(&mut log, &mut |_| panic!("no warning"));
         assert_eq!((e.wifi_ssid.as_str(), e.tz.as_str(), e.ntp.as_str()), ("home", "CET-1CEST,M3.5.0,M10.5.0/3", "pool.ntp.org"));
+        assert_eq!((e.public_host.as_str(), e.map_port), ("", true));
     }
 
     #[test]
