@@ -7,10 +7,11 @@
 //! deployments/<id>/serial.log        a QEMU board's console
 //! deployments/<id>/mock.xml          simulated units' blueprint, written at each start
 //! deployments/<id>/mock.log          what breeze-mock said
+//! deployments/<id>/tls-key.p8        the HTTPS key, for an internet address (tls.rs)
 //! ```
 //!
-//! config.json and deployment.json hold secrets (unit tokens, the Wi-Fi
-//! password, the API key), so on Unix they are the user's alone (0600, in
+//! config.json, deployment.json and tls-key.p8 hold secrets (unit tokens,
+//! the Wi-Fi password, the API key, the HTTPS key), so on Unix they are the user's alone (0600, in
 //! 0700 folders); on Windows the data folder is under the user's own
 //! profile.
 
@@ -37,6 +38,17 @@ pub struct Deployment {
     /// Which units are simulated by breeze-mock, if any.
     #[serde(default)]
     pub simulated: Option<crate::mock::Simulated>,
+    /// Whether the last build has the HTTPS front in it: an internet address
+    /// added later needs a build, not just the configuration.
+    #[serde(default)]
+    pub built_https: bool,
+}
+
+impl Deployment {
+    /// Where a QEMU board's HTTPS port is forwarded to on this computer.
+    pub fn https_port(&self) -> u16 {
+        self.qemu_port + 1000
+    }
 }
 
 fn default_port() -> u16 {
@@ -146,7 +158,7 @@ impl Store {
         let id = format!("{}-{:02x}{:02x}", if slug.is_empty() { "board" } else { &slug[..slug.len().min(24)] }, suffix[0], suffix[1]);
         let used: Vec<u16> = self.list().iter().map(|d| d.qemu_port).collect();
         let qemu_port = (18420..18500).find(|p| !used.contains(p)).unwrap_or(18420);
-        let d = Deployment { id, name: name.into(), board, env: Env::default(), zone: String::new(), qemu_port, simulated: None };
+        let d = Deployment { id, name: name.into(), board, env: Env::default(), zone: String::new(), qemu_port, simulated: None, built_https: false };
         self.save(&d)?;
         let config = AppConfig { api_key: Some(new_api_key()), units: Vec::new() };
         self.save_config(&d.id, &config)?;

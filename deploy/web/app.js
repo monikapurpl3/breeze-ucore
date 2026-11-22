@@ -238,7 +238,26 @@ function render() {
   $('e-pass').placeholder = d.env.has_wifi_password ? '(kept; type to change it)' : '';
   $('e-ntp').value = d.env.ntp;
   $('e-host').value = d.env.hostname;
+  $('e-public').value = d.env.public_host || '';
+  $('e-map').checked = d.env.map_port !== false;
   fillZones(d.zone || guessZone(d.env.tz));
+  // HTTPS: what the clients pin, and whether the firmware has it yet.
+  const https = d.https;
+  $('https-state').hidden = !https;
+  if (https) {
+    if (!https.can) {
+      $('https-state').textContent = 'The internet address needs HTTPS, which this deployer builds for an ESP32-S3 only so far.';
+    } else if (!https.built) {
+      $('https-state').textContent = 'The internet address needs HTTPS in the firmware: build μCore (writing the configuration only is not enough).';
+    } else {
+      $('https-state').textContent = 'HTTPS for ' + d.env.public_host + '. The app and breezectl pin this key: sha256//' + https.pin;
+    }
+  }
+  $('https-running').hidden = !(https && https.built && qemu && d.running);
+  if (https && https.built && qemu) {
+    $('https-running').textContent = 'HTTPS is forwarded to https://127.0.0.1:' + https.port + ', for the name ' + d.env.public_host
+      + ' (curl: --resolve ' + d.env.public_host + ':' + https.port + ':127.0.0.1 --pinnedpubkey sha256//' + https.pin + ' -k).';
+  }
   // Running.
   $('run').hidden = !qemu;
   $('stop').hidden = !qemu;
@@ -344,6 +363,8 @@ $('env').addEventListener('submit', async (ev) => {
       zone: zone ? zone.name : '',
       ntp: $('e-ntp').value,
       hostname: $('e-host').value,
+      public_host: $('e-public').value,
+      map_port: $('e-map').checked,
     });
     render();
   } catch (e) {

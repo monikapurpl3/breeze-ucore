@@ -183,9 +183,14 @@ fn view(app: &App, d: &store::Deployment) -> Result<Value, (u16, Value)> {
     // The page never gets the password back; only whether there is one.
     env["wifi_password"] = json!(null);
     env["has_wifi_password"] = json!(!d.env.wifi_password.is_empty());
+    // The pin is public (it is the certificate's key, which every client
+    // sees); the key itself never leaves the helper but in the bundle.
+    let https = (!d.env.public_host.is_empty()).then(|| {
+        json!({"pin": crate::tls::pin(&dir), "built": d.built_https, "port": d.https_port(), "can": https_chip(&d.board).is_ok()})
+    });
     Ok(json!({
         "id": d.id, "name": d.name, "board": d.board, "env": env, "zone": d.zone, "qemu_port": d.qemu_port, "units": units,
-        "built": dir.join("flash.bin").exists(), "running": app.qemu.is_running(&d.id), "simulated": sim,
+        "built": dir.join("flash.bin").exists(), "running": app.qemu.is_running(&d.id), "simulated": sim, "https": https,
     }))
 }
 
@@ -201,7 +206,7 @@ fn start_board(app: &App, d: &store::Deployment, dir: &Path) -> Result<(), Strin
             app.mock.start(&d.id, &program, dir, &mock::blueprint(&mock::run_name(&d.id), &config, sim))?;
         }
     }
-    if let Err(e) = app.qemu.start(&d.id, &qemu, &d.board, dir, d.qemu_port) {
+    if let Err(e) = app.qemu.start(&d.id, &qemu, &d.board, dir, d.qemu_port, d.built_https.then(|| d.https_port())) {
         app.mock.stop(&d.id);
         return Err(e);
     }
@@ -295,6 +300,14 @@ fn deployment(app: &Arc<App>, method: &Method, id: &str, rest: &[&str], query: &
                 zone: String,
                 ntp: String,
                 hostname: String,
+                /// Its address on the internet; empty for none.
+                #[serde(default)]
+                public_host: String,
+                #[serde(default = "yes")]
+                map_port: bool,
+            }
+            fn yes() -> bool {
+                true
             }
             let e: EnvIn = parse(body)?;
             if ucore::tz::Rule::parse(e.tz.trim()).is_none() {
@@ -314,6 +327,13 @@ fn deployment(app: &Arc<App>, method: &Method, id: &str, rest: &[&str], query: &
             d.zone = e.zone.trim().into();
             d.env.ntp = e.ntp.trim().into();
             d.env.hostname = e.hostname.trim().into();
+            d.env.public_host = if e.public_host.trim().is_empty() {
+                String::new()
+            } else {
+                https_chip(&d.board).map_err(|e| error(422, e))?;
+                crate::tls::check_host(&e.public_host).map_err(|e| error(422, e))?
+            };
+            d.env.map_port = e.map_port;
             app.store.save(&d).map_err(|e| error(500, e))?;
             view(app, &d)
         }
@@ -448,8 +468,32 @@ fn seed_for(app: &App, d: &store::Deployment) -> Result<Option<std::path::PathBu
     Ok(Some(seed))
 }
 
+/// HTTPS needs a C compiler for the chip: the deployer has Espressif's for
+/// the S3 (espup installs it), and none yet for the C6. An emulated C6
+/// could not serve it anyway: it keeps its store in the RAM HTTPS needs.
+fn https_chip(board: &crate::boards::Board) -> Result<(), String> {
+    if board.chip == "esp32s3" {
+        Ok(())
+    } else {
+        Err(format!("an internet address needs HTTPS, which the deployer builds for the ESP32-S3 only so far, not for the {}", board.chip))
+    }
+}
+
+/// The HTTPS certificate and key for the bundle, if the deployment has an
+/// internet address.
+fn tls_for(app: &App, d: &store::Deployment) -> Result<Option<crate::tls::Identity>, String> {
+    if d.env.public_host.is_empty() {
+        return Ok(None);
+    }
+    crate::tls::ensure(&app.store.dir(&d.id)?, &d.env.public_host).map(Some)
+}
+
 fn build(app: &App, d: &store::Deployment, say: &crate::jobs::Say) -> Result<Value, String> {
     d.board.check()?;
+    let https = !d.env.public_host.is_empty();
+    if https {
+        https_chip(&d.board)?;
+    }
     // Before the long part: asked for in the helper's window if need be.
     if d.board.is_qemu() {
         app.finder.find_or_ask(&d.board, say)?;
@@ -457,7 +501,9 @@ fn build(app: &App, d: &store::Deployment, say: &crate::jobs::Say) -> Result<Val
     let src = app.source(say)?;
     app.tools.ensure(&d.board.chip, &app.log, say)?;
     let seed = seed_for(app, d)?;
-    let elf = app.tools.build(&src, &app.data.join("build"), &d.board, seed.as_deref(), &app.log, say)?;
+    let with = firmware::With { https, seed: seed.as_deref() };
+    let elf = app.tools.build(&src, &app.data.join("build"), &d.board, with, &app.log, say)?;
+    let tls = tls_for(app, d)?;
     let dir = app.store.dir(&d.id)?;
     let image = dir.join("flash.bin");
     // Rebuilding keeps what μCore stored: paired phones, programs, timers.
@@ -472,8 +518,16 @@ fn build(app: &App, d: &store::Deployment, say: &crate::jobs::Say) -> Result<Val
         say.line("Kept the store from the last build: paired phones, programs and timers.");
     }
     let (bundle_at, _) = firmware::partition(&src, "ucorecfg")?;
-    firmware::patch(&fresh, bundle_at, &firmware::bundle_image(&src, &app.store.config(&d.id)?, d)?)?;
+    firmware::patch(&fresh, bundle_at, &firmware::bundle_image(&src, &app.store.config(&d.id)?, d, tls.as_ref())?)?;
     std::fs::rename(&fresh, &image).map_err(|e| format!("{}: {e}", image.display()))?;
+    // Recorded on the deployment as it is now, not as the job began.
+    let mut now = app.store.load(&d.id)?;
+    now.built_https = https;
+    app.store.save(&now)?;
+    let d = &now;
+    if let Some(t) = &tls {
+        say.line(format!("HTTPS for {}: the clients pin sha256//{}", d.env.public_host, t.pin));
+    }
     if let Some(seed) = seed {
         let _ = std::fs::remove_dir_all(seed);
     }
@@ -500,12 +554,20 @@ fn configure(app: &App, d: &store::Deployment, say: &crate::jobs::Say) -> Result
     if !image.exists() {
         return Err("build it first: there is no flash image yet".into());
     }
+    if !d.env.public_host.is_empty() && !d.built_https {
+        return Err("An internet address needs the HTTPS front in the firmware, and this one was built without it: build it again.".into());
+    }
     let src = app.source(say)?;
+    let tls = tls_for(app, d)?;
     let was_running = app.qemu.is_running(&d.id);
     stop_board(app, &d.id);
     let (at, _) = firmware::partition(&src, "ucorecfg")?;
-    firmware::patch(&image, at, &firmware::bundle_image(&src, &app.store.config(&d.id)?, d)?)?;
-    say.line("Wrote the new configuration (config.json and env.json). The firmware and the store were not touched.");
+    firmware::patch(&image, at, &firmware::bundle_image(&src, &app.store.config(&d.id)?, d, tls.as_ref())?)?;
+    say.line(if tls.is_some() {
+        "Wrote the new configuration (config.json, env.json, the HTTPS certificate and key). The firmware and the store were not touched."
+    } else {
+        "Wrote the new configuration (config.json and env.json). The firmware and the store were not touched."
+    });
     if was_running {
         start_board(app, d, &dir)?;
         say.line("Started it again with the new configuration.");

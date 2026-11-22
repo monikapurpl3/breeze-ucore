@@ -252,7 +252,8 @@ impl Running {
 
     /// Start the board in `program`; its console goes to `dir/serial.log`,
     /// which starts afresh.
-    pub fn start(&self, id: &str, program: &Path, board: &Board, dir: &Path, port: u16) -> Result<(), String> {
+    /// With `https_port`, the board's HTTPS port is forwarded there too.
+    pub fn start(&self, id: &str, program: &Path, board: &Board, dir: &Path, port: u16, https_port: Option<u16>) -> Result<(), String> {
         if self.is_running(id) {
             return Ok(());
         }
@@ -266,7 +267,10 @@ impl Running {
             .args(["-display", "none", "-machine", &q.machine, "-drive", "file=flash.bin,if=mtd,format=raw", "-nic"])
             // Forwarded to this computer only: nothing on the network can
             // reach it, and no firewall asks.
-            .arg(format!("user,model=open_eth,hostfwd=tcp:127.0.0.1:{port}-:8420"))
+            .arg(match https_port {
+                Some(h) => format!("user,model=open_eth,hostfwd=tcp:127.0.0.1:{port}-:8420,hostfwd=tcp:127.0.0.1:{h}-:443"),
+                None => format!("user,model=open_eth,hostfwd=tcp:127.0.0.1:{port}-:8420"),
+            })
             .args(["-serial", "file:serial.log", "-monitor", "none"])
             .stdin(Stdio::null())
             .stdout(Stdio::null())

@@ -212,11 +212,16 @@ impl Tools {
     }
 
     /// Build μCore for a board; the ELF's path.
-    pub fn build(&self, src: &Path, build_dir: &Path, board: &Board, seed: Option<&Path>, log: &net::Log, say: &Say) -> Result<PathBuf, String> {
+    pub fn build(&self, src: &Path, build_dir: &Path, board: &Board, with: With<'_>, log: &net::Log, say: &Say) -> Result<PathBuf, String> {
+        let With { https, seed } = with;
         let chip = boards::chip(&board.chip).ok_or("no such chip")?;
         let toolchain = if chip.toolchain == "esp" { "esp".to_string() } else { NIGHTLY.to_string() };
         let port = src.join("ports").join("esp32");
-        let features = format!("{},{}", board.chip, board.network);
+        let mut features = format!("{},{}", board.chip, board.network);
+        if https {
+            // Compiled with Espressif's Xtensa GCC, which espup installed.
+            features.push_str(",https");
+        }
         say.line(format!("Building μCore for {} ({features})...", board.name));
         // Cargo fetches the Rust libraries μCore is made of (esp-hal, smoltcp,
         // serde and the rest) from crates.io, the first time.
@@ -247,6 +252,14 @@ impl Tools {
             say,
         )
     }
+}
+
+/// What a build has besides the board's own features.
+pub struct With<'a> {
+    /// The HTTPS front (for an internet address).
+    pub https: bool,
+    /// An emulated C6's bundle, built in (see web.rs `seed_for`).
+    pub seed: Option<&'a Path>,
 }
 
 /// One file out of a zip archive, by its name, read into memory: nothing is
@@ -343,12 +356,18 @@ pub fn partition(src: &Path, name: &str) -> Result<(u64, u64), String> {
     Err(format!("{} has no partition {name}", path.display()))
 }
 
-/// The bundle's bytes for a deployment: config.json and env.json.
-pub fn bundle_image(src: &Path, config: &AppConfig, d: &Deployment) -> Result<Vec<u8>, String> {
+/// The bundle's bytes for a deployment: config.json and env.json, and the
+/// HTTPS certificate and key when it has an internet address.
+pub fn bundle_image(src: &Path, config: &AppConfig, d: &Deployment, tls: Option<&crate::tls::Identity>) -> Result<Vec<u8>, String> {
     let (_, size) = partition(src, "ucorecfg")?;
     let config = ucore::store::to_json(config);
     let env = serde_json::to_vec_pretty(&d.env).map_err(|e| e.to_string())?;
-    bundle::image(size as usize, &[(bundle::CONFIG, &config), (bundle::ENV, &env)])
+    let mut files: Vec<(&str, &[u8])> = vec![(bundle::CONFIG, &config), (bundle::ENV, &env)];
+    if let Some(t) = tls {
+        files.push((bundle::TLS_CERT, &t.cert));
+        files.push((bundle::TLS_KEY, &t.key));
+    }
+    bundle::image(size as usize, &files)
 }
 
 /// Write bytes into a flash image file at an offset.

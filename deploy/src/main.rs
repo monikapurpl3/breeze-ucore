@@ -14,6 +14,7 @@ mod mock;
 mod net;
 mod qemu;
 mod store;
+mod tls;
 mod units;
 mod web;
 mod zones;

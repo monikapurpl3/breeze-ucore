@@ -66,6 +66,29 @@ making them again replaces only the simulated ones.
 breeze-mock is downloaded the first time, from aspic, and checked against
 its SHA-256 (version 1.0.1, pinned in `src/mock.rs`).
 
+## From the internet
+
+Optional: "Its address on the internet", under "Where it lives". A name that
+leads to your home (a DNS record, or your router's dynamic DNS name), or an
+IPv4 address. μCore is then built with its HTTPS front and answers on port
+443 for that name only ([DESIGN.md](../DESIGN.md#reachable-from-the-internet)).
+
+The helper makes the HTTPS key the first time (P-256, kept as
+`tls-key.p8` in the deployment's folder, private as config.json is) and, at
+each build, a self-signed certificate for the name with that key; both go
+into the bundle. The page shows the key's pin (`sha256//...`, what curl's
+`--pinnedpubkey` takes), for the app and breezectl: it stays the same across
+rebuilds and a change of name, as long as the deployment is kept.
+
+The address needs the firmware built with HTTPS: adding one later means
+building again, not just writing the configuration (the page says so).
+"Ask the router to forward port 443" (on by default) has μCore ask by PCP or
+NAT-PMP; a port forwarded by hand works as well, and μCore says on its
+console what came of asking. For an ESP32-S3 only so far: the helper has no
+C compiler for the C6 yet, and an emulated C6 keeps its store in the RAM
+HTTPS would need. In QEMU, the board's 443 is forwarded to this computer's
+port 1000 above its API's (19420 for 18420), on 127.0.0.1 only.
+
 ## What stays local
 
 Everything, except what it says on its page: it downloads μCore's source and

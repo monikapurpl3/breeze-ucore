@@ -136,6 +136,13 @@
       <label>Time zone <select id="e-zone"></select></label>
       <label>Time server <input id="e-ntp" required></label>
       <label>Its name on the network <input id="e-host" required maxlength="32"></label>
+      <fieldset id="internet">
+        <legend>From the internet (optional)</legend>
+        <label>Its address on the internet <input id="e-public" placeholder="ac.example.org" autocomplete="off" spellcheck="false" aria-describedby="e-public-hint"></label>
+        <p id="e-public-hint" class="hint">A name that leads to your home: a DNS record, or your router's dynamic DNS name (an IPv4 address works too). μCore then answers HTTPS on port 443 for that name only, with a certificate this deployer makes and the app pins. Empty: reachable at home only, and the firmware is about 50 KB smaller.</p>
+        <label class="check"><input id="e-map" type="checkbox" checked> Ask the router to forward port 443 here (PCP or NAT-PMP)</label>
+        <p class="hint">If your router does not do this, or you would rather, forward TCP port 443 to the board by hand. A port already forwarded by hand is fine: μCore says so on its console and carries on.</p>
+      </fieldset>
       <button type="submit">Save</button>
       <p class="error" role="alert" id="env-error"></p>
     </form>
@@ -151,9 +158,11 @@
       <button id="stop" type="button">Stop it</button>
     </p>
     <p class="hint">"Write the configuration only" puts the air conditioners and the settings above on the board without building again; what μCore stored itself (paired phones, programs, timers) stays.</p>
+    <p id="https-state" class="notice" hidden></p>
     <pre id="build-log" class="log" aria-live="polite" hidden></pre>
     <div id="running" hidden>
       <p>μCore answers on this computer at <code id="address"></code>. <button id="show-key" type="button">Show the API key</button> <code id="api-key" hidden></code></p>
+      <p id="https-running" hidden></p>
       <p id="sim-running" hidden></p>
       <h4>Its console</h4>
       <pre id="serial" class="log console"></pre>

@@ -258,12 +258,15 @@ What it does, in order:
    the units are paired with and fetches each unit's token and key, checking
    them on the unit. This is `config.json`.
 3. **The environment**: Wi-Fi, the zone (picked by name, turned into a POSIX
-   TZ rule), the time server, a hostname. This is `env.json`.
+   TZ rule), the time server, a hostname, and optionally the address it is
+   reached by from the internet. This is `env.json`; with an address, the
+   helper also makes the HTTPS key (once, kept) and certificate (each build).
 4. **The firmware**: the helper fetches μCore's source at a release, installs
    the toolchains it needs into its own folder (Rust, and for an S3 the Xtensa
    toolchain and GCC; never the user's PATH or environment), builds for that
    board, and flashes it over USB.
-5. **The bundle**: `config.json` and `env.json` as a `ucorecfg` image
+5. **The bundle**: `config.json` and `env.json` (and `tls.der` and
+   `tls.key` with an internet address) as a `ucorecfg` image
    (`ucore::bundle::image`), flashed to that partition.
 
 A **configuration-only page** does just step 5 (and 2 or 3 as needed): a new
