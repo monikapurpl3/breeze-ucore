@@ -199,9 +199,17 @@ impl<F: Flash> FlashLog<F> {
                 break;
             }
             let (len, crc, flags) = (word(&h, 4), word(&h, 8), word(&h, 12));
+            // A header cut short reads as anything, its length still erased
+            // (0xFFFFFFFF) or half-programmed: it is judged before the length
+            // is padded or added to, which would overflow. Once `len` is at
+            // most `half`, nothing below can: `half` is under 2^31.
+            if word(&h, 0) != REC_MAGIC || len > self.half {
+                clean = false;
+                break;
+            }
             let name_len = flags & 0xFF;
             let size = HEADER + pad4(name_len) + pad4(len);
-            if word(&h, 0) != REC_MAGIC || len > self.half || at + size > self.half {
+            if at + size > self.half {
                 clean = false;
                 break;
             }
@@ -566,6 +574,27 @@ mod tests {
         assert_eq!(log.read("b").unwrap().unwrap(), b"after");
         put(&mut log, "a", b"third").unwrap();
         assert_eq!(FlashLog::open(&mut nor).unwrap().read("a").unwrap().unwrap(), b"third");
+    }
+
+    /// A header cut short whose magic made it but whose length did not, or
+    /// only some of its bits (real flash programs bits, not bytes): no
+    /// length is too large to read past, and the file stays the old one.
+    #[test]
+    fn a_header_cut_short_holds_any_length() {
+        for len in [u32::MAX, u32::MAX - 2, u32::MAX - 200, 0x8000_0000, 8 * 1024 + 1] {
+            let mut nor = Nor::new(16 * 1024);
+            let end = {
+                let mut log = FlashLog::open(&mut nor).unwrap();
+                put(&mut log, "a", b"old").unwrap();
+                log.end as usize
+            };
+            nor.mem[end..end + 4].copy_from_slice(b"UCRC");
+            nor.mem[end + 4..end + 8].copy_from_slice(&len.to_le_bytes());
+            let mut log = FlashLog::open(&mut nor).unwrap();
+            assert_eq!(log.read("a").unwrap().unwrap(), b"old", "{len:#x}");
+            put(&mut log, "a", b"new").unwrap();
+            assert_eq!(FlashLog::open(&mut nor).unwrap().read("a").unwrap().unwrap(), b"new", "{len:#x}");
+        }
     }
 
     /// The promise, tested at every byte: power lost after any number of
