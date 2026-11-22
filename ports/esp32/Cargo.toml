@@ -31,7 +31,7 @@ stats = ["esp-alloc/internal-heap-stats"]
 # Reachable from the internet: the HTTPS front (BearSSL, in C, on port 443,
 # for the one name in env.json) and NAT-PMP/PCP, to ask the router for the
 # port. The deployer builds with it only when an internet name is set.
-https = []
+https = ["ucore/https"]
 
 [dependencies]
 ucore = { path = "../../crates/ucore" }

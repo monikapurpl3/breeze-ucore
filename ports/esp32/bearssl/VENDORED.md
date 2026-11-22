@@ -13,6 +13,7 @@ To take a newer BearSSL: compile all of it for the chip, link `front.c`
 against it as an archive with `-Wl,--gc-sections -Wl,-Map,...`, and copy the
 archive members the map lists, as these were.
 
-In μCore's firmware, the HTTPS front with the port mapping comes to +49 KB of
-flash on an ESP32-S3 (Espressif's GCC) and +56 KB on an ESP32-C6 (clang), and
+In μCore's firmware, the HTTPS front with the port mapping comes to +45 to
++51 KB of flash on an ESP32-S3 (Espressif's GCC) and +49 to +57 KB on an
+ESP32-C6 (clang), without and with Wi-Fi, and
 about 13 KB of RAM per connection, with 8 KB records (`front.c` says why).

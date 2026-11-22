@@ -42,13 +42,16 @@ pub struct Env {
     pub hostname: String,
     /// The name the board is reached by from the internet (or its address):
     /// the only one its HTTPS front answers to. Empty: no HTTPS.
+    #[cfg(feature = "https")]
     #[serde(default)]
     pub public_host: String,
     /// Ask the router, by PCP or NAT-PMP, to forward the HTTPS port.
+    #[cfg(feature = "https")]
     #[serde(default = "yes")]
     pub map_port: bool,
 }
 
+#[cfg(feature = "https")]
 fn yes() -> bool {
     true
 }
@@ -73,7 +76,9 @@ impl Default for Env {
             tz: default_tz(),
             ntp: default_ntp(),
             hostname: default_hostname(),
+            #[cfg(feature = "https")]
             public_host: String::new(),
+            #[cfg(feature = "https")]
             map_port: true,
         }
     }
@@ -162,7 +167,20 @@ mod tests {
         assert_eq!(log.read(CONFIG).unwrap().unwrap(), config);
         let e = super::env(&mut log, &mut |_| panic!("no warning"));
         assert_eq!((e.wifi_ssid.as_str(), e.tz.as_str(), e.ntp.as_str()), ("home", "CET-1CEST,M3.5.0,M10.5.0/3", "pool.ntp.org"));
+        #[cfg(feature = "https")]
         assert_eq!((e.public_host.as_str(), e.map_port), ("", true));
+    }
+
+    #[test]
+    fn a_build_without_https_reads_an_environment_with_it() {
+        // The deployer writes the internet fields always; a firmware built
+        // without them must read the rest as it is.
+        let env = br#"{"tz": "UTC0", "hostname": "x", "public_host": "ac.example.org", "map_port": false}"#;
+        let bytes = image(16 * 1024, &[(ENV, env)]).unwrap();
+        let e = super::env(&mut FlashLog::open(RamFlash(bytes)).unwrap(), &mut |w| panic!("{w}"));
+        assert_eq!(e.hostname, "x");
+        #[cfg(feature = "https")]
+        assert_eq!((e.public_host.as_str(), e.map_port), ("ac.example.org", false));
     }
 
     #[test]

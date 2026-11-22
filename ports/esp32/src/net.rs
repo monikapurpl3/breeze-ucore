@@ -77,6 +77,8 @@ pub struct Chip<D: Device> {
     dhcp: SocketHandle,
     pub(crate) dns: SocketHandle,
     pub(crate) ip: Option<Ipv4Cidr>,
+    /// Where the router is asked for the HTTPS port.
+    #[cfg(feature = "https")]
     pub(crate) gateway: Option<core::net::Ipv4Addr>,
     pub(crate) clock: crate::sntp::Clock,
     tz: ucore::tz::Rule,
@@ -109,6 +111,7 @@ impl<D: Device> Chip<D> {
             dhcp,
             dns,
             ip: None,
+            #[cfg(feature = "https")]
             gateway: None,
             clock: crate::sntp::Clock::new(ntp),
             tz,
@@ -148,14 +151,20 @@ impl<D: Device> Chip<D> {
                 }
                 self.sockets.get_mut::<dns::Socket>(self.dns).update_servers(&servers);
                 self.ip = Some(address);
-                self.gateway = router;
+                #[cfg(feature = "https")]
+                {
+                    self.gateway = router;
+                }
                 esp_println::println!("network: {address}, gateway {router:?}");
             }
             Some(dhcpv4::Event::Deconfigured) => {
                 self.iface.update_ip_addrs(|a| a.clear());
                 self.iface.routes_mut().remove_default_ipv4_route();
                 self.ip = None;
-                self.gateway = None;
+                #[cfg(feature = "https")]
+                {
+                    self.gateway = None;
+                }
                 esp_println::println!("network: lost the address");
             }
             None => {}

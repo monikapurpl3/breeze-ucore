@@ -18,6 +18,12 @@ serde = { version = "1.0", default-features = false, features = ["derive", "allo
 # found this the hard way).
 serde_json = { version = "1.0", default-features = false, features = ["alloc", "float_roundtrip"] }
 
+[features]
+# env.json's internet address and port mapping (bundle::Env). Only a firmware
+# built with its HTTPS front reads them, and the deployer, which writes them:
+# without, the fields are ignored as unknown, and not one byte is parsed.
+https = []
+
 [dev-dependencies]
 # The tz database, to check the POSIX TZ rules against (tests only).
 chrono = { version = "0.4", default-features = false, features = ["std"] }

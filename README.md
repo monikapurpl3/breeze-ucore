@@ -43,8 +43,8 @@ Breeze Core a step above the vendor's platform:
 Breeze Core 4.4.0's does under the differential test, and Breeze Core's own
 `diag` passes against it. It runs on an ESP32-S3 and an ESP32-C6 in
 Espressif's QEMU (`diag`: 67 checks with eight emulated units), keeps its files
-in flash safe from power cuts, and sets its clock and zone itself: 447 KB of
-application on the S3, 817 KB with Wi-Fi. Given an internet name, it can
+in flash safe from power cuts, and sets its clock and zone itself: 455 KB of
+application on the S3, 827 KB with Wi-Fi. Given an internet name, it can
 also be reached from outside: HTTPS with a pinned certificate, and the
 router asked for the port (about 50 KB more; [DESIGN.md](DESIGN.md#reachable-from-the-internet)).
 A real board is next.

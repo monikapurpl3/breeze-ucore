@@ -195,9 +195,9 @@ for 90 s.
 | | Budget | Measured |
 |---|---|---|
 | μCore's heap, ESP32-S3 without PSRAM | 160 KB | peak 110–117 KB; 60 KB idle after |
-| application flash, with Wi-Fi | 1 MB | 817 KB (S3), with the add-unit code gone |
-| the same without Wi-Fi (QEMU) | | 447 KB (S3) |
-| the HTTPS front and port mapping (`https`) | | +50 KB with Wi-Fi, +49 KB in QEMU (S3, Espressif's GCC); +56 KB on the C6 (clang) |
+| application flash, with Wi-Fi | 1 MB | 827 KB (S3), 903 KB (C6) |
+| the same without Wi-Fi (QEMU) | | 455 KB (S3), 448 KB (C6) |
+| the HTTPS front and port mapping (`https`) | | +51 KB with Wi-Fi, +45 KB in QEMU (S3, Espressif's GCC); +57 and +49 KB on the C6 (clang). Nothing without it |
 | the heap with both event streams over HTTPS | 160 KB | peak 143 KB, in the worst case above |
 
 For scale: ESP-IDF's own Wi-Fi station example, with no application in it,

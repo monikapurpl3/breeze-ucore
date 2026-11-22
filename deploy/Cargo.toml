@@ -12,7 +12,7 @@ publish = false
 
 [dependencies]
 # The bundle image and the POSIX TZ rules, from μCore itself.
-ucore = { path = "../crates/ucore" }
+ucore = { path = "../crates/ucore", features = ["https"] }
 # Finding the units and fetching their tokens: breeze-token's library.
 breeze-token = { git = "https://github.com/monikapurpl3/breeze-token", rev = "f052091f38493d9b3a2996f7363df77b1b744866" }
 tiny_http = "0.12"
